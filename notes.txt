@@ -38,3 +38,11 @@ shape of data kafka will take it from DB
   },
   "activities": ["Storage", "Processing"]
 }
+
+
+
+
+final things 
+
+Visulaisation and doc with presentaion 
+and handle website with all updates !!!

@@ -1,3 +1,0 @@
-Scenario,Country,Commodity,Model,MAE,RMSE,R2 Score
-Country & Commodity,Egypt,Wheat,Linear Regression,2.0458769984918574,2.0458769984918574,
-Country & Commodity,Egypt,Wheat,Polynomial Regression,2.0412312039954634,2.0412312039954634,

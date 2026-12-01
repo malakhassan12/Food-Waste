@@ -4,6 +4,7 @@ from datetime import datetime
 from airflow import DAG
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 
@@ -127,6 +128,13 @@ with DAG(
         python_callable=final_verification,
     )
 
+    # 7. Start prediction only after all consumer checks pass
+    trigger_prediction = TriggerDagRunOperator(
+        task_id="trigger_prediction_pipeline",
+        trigger_dag_id="food_waste_prediction_pipeline",
+        wait_for_completion=False,
+    )
+
     # ========================================================
     # Task Dependencies
     # ========================================================
@@ -137,4 +145,4 @@ with DAG(
         verify_silver,
         verify_gold,
         verify_dashboard,
-    ] >> final_check
+    ] >> final_check >> trigger_prediction

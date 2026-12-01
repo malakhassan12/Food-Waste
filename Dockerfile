@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir \
     nbconvert \
     ipykernel \
     pandas \
+    seaborn \
+    scikit-learn \
     numpy \
     matplotlib \
     requests \
