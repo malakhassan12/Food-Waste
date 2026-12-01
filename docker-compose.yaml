@@ -481,6 +481,20 @@ services:
         condition: service_completed_successfully
 
 
+  superset-init:
+    build:
+      context: .
+      dockerfile: Dockerfile.superset
+    image: food_waste_superset:6.0.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "superset db upgrade && superset init"
+    environment:
+      SUPERSET_SECRET_KEY: "CHANGE_THIS_TO_A_LONG_RANDOM_SECRET"
+    volumes:
+      - superset_home:/app/superset_home
+    restart: "no"
+
   superset:
     build:
       context: .
@@ -493,6 +507,9 @@ services:
       SUPERSET_SECRET_KEY: "CHANGE_THIS_TO_A_LONG_RANDOM_SECRET"
     volumes:
       - superset_home:/app/superset_home
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
