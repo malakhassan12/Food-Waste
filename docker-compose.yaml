@@ -165,6 +165,27 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
 
+  db-setup:
+    image: python:3.10-slim
+    working_dir: /app
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      RUNNING_IN_DOCKER: "true"
+      DATABASE_URL: postgresql://airflow:airflow@postgres:5432/food_waste_db
+    command:
+      - sh
+      - -c
+      - |
+        pip install --no-cache-dir sqlalchemy psycopg2-binary python-dotenv &&
+        python db/config/setup_database.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+ 
   kafka-consumer:
     image: python:3.10-slim
     container_name: food-waste-consumer
@@ -187,6 +208,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   kafka-producer:
