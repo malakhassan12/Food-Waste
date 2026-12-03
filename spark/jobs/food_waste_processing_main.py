@@ -378,10 +378,7 @@ silver = enriched.filter(F.col("continent").isNotNull()).select(
 ).cache()
 n_silver = silver.count()
 assert n_silver == n_raw - n_rejected - n_unmapped, "rows were lost while building silver"
-silver.write.mode("overwrite").parquet(f"{OUT}/silver/observation")
-if WRITE_TO_KAFKA:
-    send_to_kafka(silver, "silver", "silver_observation")
-print(f"   silver/observation: {n_silver} rows")
+silver_detail = silver
 
 # one row per record x activity, with the supply chain stage
 stage_map = clean_strings(
@@ -395,12 +392,14 @@ activities = (
 )
 silver_act = activities.join(
     silver.select(
-        "record_id", "country", "continent", "commodity", "product_group",
-        "year", "loss_percentage", "method_group", "activity_count",
+        "record_id", "m49_code", "country", "continent", "cpc_code",
+        "commodity", "product_group", "year", "time_period", "loss_percentage",
+        "method_data_collection", "method_group", "activity_count",
     ),
     "record_id",
     "inner",
 ).cache()
+silver_act_detail = silver_act
 unmapped_act = (
     silver_act.filter(F.col("stage_group").isNull())
     .filter(~F.col("activity").isin("Whole supply chain", "Unknown"))
@@ -408,10 +407,52 @@ unmapped_act = (
 )
 if unmapped_act:
     print(f"   WARNING: {unmapped_act} activity labels have no stage mapping")
-silver_act.write.mode("overwrite").parquet(f"{OUT}/silver/observation_activity")
+silver_act_count = silver_act.count()
+
+# Silver exports are grouped at the same analysis grain used by `grouped` below.
+# Keep the detailed frames in memory for downstream gold calculations so that
+# percentiles and averages are computed from original observations.
+group_keys = [
+    "m49_code", "country", "cpc_code", "commodity",
+    "year", "activity", "method_data_collection",
+]
+derived_keys = ["continent", "product_group", "method_group", "time_period"]
+silver_grouped = (
+    silver_detail.groupBy(*group_keys, *derived_keys)
+    .agg(
+        F.round(F.avg("loss_percentage"), 2).alias("loss_percentage"),
+        F.round(F.expr("percentile(loss_percentage, 0.5)"), 2).alias("median_loss"),
+        F.round(F.min("loss_percentage"), 2).alias("min_loss"),
+        F.round(F.max("loss_percentage"), 2).alias("max_loss"),
+        F.round(F.sum("loss_percentage"), 4).alias("loss_sum"),
+        F.count("*").alias("count"),
+    )
+)
+silver_grouped.write.mode("overwrite").parquet(f"{OUT}/silver/observation")
 if WRITE_TO_KAFKA:
-    send_to_kafka(silver_act, "silver", "silver_observation_activity")
-print(f"   silver/observation_activity: {silver_act.count()} rows")
+    send_to_kafka(silver_grouped, "silver", "silver_observation")
+print(f"   silver/observation: {silver_grouped.count()} grouped rows (from {n_silver})")
+
+activity_group_keys = [
+    "m49_code", "country", "continent", "cpc_code", "commodity",
+    "product_group", "year", "time_period", "method_data_collection",
+    "method_group", "activity", "stage_group",
+]
+silver_activity_grouped = (
+    silver_act_detail.groupBy(*activity_group_keys)
+    .agg(
+        F.round(F.avg("loss_percentage"), 2).alias("loss_percentage"),
+        F.round(F.expr("percentile(loss_percentage, 0.5)"), 2).alias("median_loss"),
+        F.round(F.min("loss_percentage"), 2).alias("min_loss"),
+        F.round(F.max("loss_percentage"), 2).alias("max_loss"),
+        F.round(F.sum("loss_percentage"), 4).alias("loss_sum"),
+        F.countDistinct("record_id").alias("count"),
+    )
+)
+silver_activity_grouped.write.mode("overwrite").parquet(f"{OUT}/silver/observation_activity")
+if WRITE_TO_KAFKA:
+    send_to_kafka(silver_activity_grouped, "silver", "silver_observation_activity")
+print(f"   silver/observation_activity: {silver_activity_grouped.count()} grouped rows (from {silver_act_count})")
 
 # a record counts once per stage (two activities of one stage must not double count)
 stage_obs = silver_act.filter(F.col("stage_group").isNotNull()).dropDuplicates(

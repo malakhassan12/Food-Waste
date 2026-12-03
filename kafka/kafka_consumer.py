@@ -56,8 +56,8 @@ TABLE_COLUMNS = {
     "gold_top_crops_per_country": "country,m49_code,continent,commodity,product_group,records,avg_loss,median_loss,p90_loss,first_year,last_year,crop_rank".split(","),
     "gold_yearly": "year,records,countries,commodities,avg_loss_pct,p25_loss_pct,median_loss_pct,p75_loss_pct,is_reliable_year".split(","),
     "gold_yearly_trend": "year,records,countries,commodities,avg_loss_pct,p25_loss_pct,median_loss_pct,p75_loss_pct,is_reliable_year,change_vs_previous_reliable_year".split(","),
-    "silver_observation": "record_id,m49_code,country,continent,cpc_code,commodity,product_group,year,time_period,loss_percentage,loss_band,activity,activity_count,method_data_collection,method_group,is_modelled,reference".split(","),
-    "silver_observation_activity": "record_id,activity,stage_group,country,continent,commodity,product_group,year,loss_percentage,method_group,activity_count".split(","),
+    "silver_observation": "m49_code,country,cpc_code,commodity,year,activity,method_data_collection,continent,product_group,method_group,time_period,loss_percentage,median_loss,min_loss,max_loss,loss_sum,count".split(","),
+    "silver_observation_activity": "m49_code,country,continent,cpc_code,commodity,product_group,year,time_period,method_data_collection,method_group,activity,stage_group,loss_percentage,median_loss,min_loss,max_loss,loss_sum,count".split(","),
 }
 
 DATASET_LAYERS = {
@@ -135,6 +135,14 @@ def ensure_destination_tables(engine):
                 f"({', '.join(definitions)})"
             )
             connection.execute(text(statement))
+
+            # Existing analytics tables may predate a dataset's grouped schema.
+            # Add newly required columns in place; old nullable columns can remain.
+            for column in columns:
+                connection.execute(text(
+                    f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS "
+                    f"{preparer.quote(column)} {column_type(column)}"
+                ))
 
 
 def prepare_message(message):
