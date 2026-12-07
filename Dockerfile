@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir \
     inflect \
     pyspellchecker \
     rapidfuzz \
+    "kafka-python>=2.0,<3.0" \
     sqlalchemy \
     python-dotenv \
     psycopg2-binary \

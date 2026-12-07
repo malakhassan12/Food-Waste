@@ -56,8 +56,8 @@ TABLE_COLUMNS = {
     "gold_top_crops_per_country": "country,m49_code,continent,commodity,product_group,records,avg_loss,median_loss,p90_loss,first_year,last_year,crop_rank".split(","),
     "gold_yearly": "year,records,countries,commodities,avg_loss_pct,p25_loss_pct,median_loss_pct,p75_loss_pct,is_reliable_year".split(","),
     "gold_yearly_trend": "year,records,countries,commodities,avg_loss_pct,p25_loss_pct,median_loss_pct,p75_loss_pct,is_reliable_year,change_vs_previous_reliable_year".split(","),
-    "silver_observation": "m49_code,country,cpc_code,commodity,year,activity,method_data_collection,continent,product_group,method_group,time_period,loss_percentage,median_loss,min_loss,max_loss,loss_sum,count".split(","),
-    "silver_observation_activity": "m49_code,country,continent,cpc_code,commodity,product_group,year,time_period,method_data_collection,method_group,activity,stage_group,loss_percentage,median_loss,min_loss,max_loss,loss_sum,count".split(","),
+    "silver_observation": "m49_code,country,cpc_code,commodity,year,activity,method_data_collection,continent,product_group,method_group,time_period,loss_percentage,median_loss,min_loss,max_loss,loss_sum,count,record_ids".split(","),
+    "silver_observation_activity": "record_id,m49_code,country,continent,cpc_code,commodity,product_group,year,time_period,loss_percentage,method_data_collection,method_group,activity,stage_group".split(","),
 }
 
 DATASET_LAYERS = {
@@ -71,7 +71,7 @@ DATASET_LAYERS = {
 TEXT_COLUMNS = set("""
     m49_code country continent cpc_code commodity product_group time_period
     loss_band activity activities stage_group method_data_collection method_group
-    reference decade
+    reference decade record_ids
 """.split())
 INTEGER_COLUMNS = set("""
     record_id year first_year last_year activity_count observations total_records
@@ -92,6 +92,16 @@ METADATA_COLUMNS = (
     "source_partition",
     "source_offset",
 )
+
+# Silver outputs are snapshots. Their business keys must be unique across
+# Kafka runs, even when a new offset carries the same grouped row again.
+LOGICAL_KEYS = {
+    "silver_observation": (
+        "m49_code", "country", "cpc_code", "commodity", "year",
+        "activity", "method_data_collection",
+    ),
+    "silver_observation_activity": ("record_id", "activity"),
+}
 
 
 def column_type(name):
@@ -142,6 +152,39 @@ def ensure_destination_tables(engine):
                 connection.execute(text(
                     f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS "
                     f"{preparer.quote(column)} {column_type(column)}"
+                ))
+
+            if dataset in LOGICAL_KEYS:
+                keys = LOGICAL_KEYS[dataset]
+                key_match = " AND ".join(
+                    f"old_row.{preparer.quote(column)} IS NOT DISTINCT FROM "
+                    f"new_row.{preparer.quote(column)}"
+                    for column in keys
+                )
+                non_null = (
+                    " WHERE record_id IS NOT NULL AND activity IS NOT NULL"
+                    if dataset == "silver_observation_activity"
+                    else ""
+                )
+                connection.execute(text(
+                    f"DELETE FROM {table_name} AS old_row "
+                    f"USING {table_name} AS new_row "
+                    f"WHERE old_row.ctid < new_row.ctid AND {key_match}"
+                    + (
+                        " AND old_row.record_id IS NOT NULL "
+                        "AND old_row.activity IS NOT NULL "
+                        "AND new_row.record_id IS NOT NULL "
+                        "AND new_row.activity IS NOT NULL"
+                        if dataset == "silver_observation_activity"
+                        else ""
+                    )
+                ))
+                index_name = f"uq_{dataset}_logical_key"
+                quoted_keys = ", ".join(preparer.quote(key) for key in keys)
+                connection.execute(text(
+                    f"CREATE UNIQUE INDEX IF NOT EXISTS "
+                    f"{preparer.quote(index_name)} ON {table_name} "
+                    f"({quoted_keys}){non_null}"
                 ))
 
 
@@ -203,10 +246,32 @@ def insert_statement(engine, dataset):
     parameters = ", ".join(
         f":value_{index}" for index in range(len(columns))
     )
+    if dataset in LOGICAL_KEYS:
+        keys = LOGICAL_KEYS[dataset]
+        conflict_keys = ", ".join(preparer.quote(key) for key in keys)
+        update_columns = [column for column in TABLE_COLUMNS[dataset] if column not in keys]
+        assignments = ", ".join(
+            f"{preparer.quote(column)} = EXCLUDED.{preparer.quote(column)}"
+            for column in update_columns + list(METADATA_COLUMNS)
+        )
+        conflict_predicate = (
+            " WHERE record_id IS NOT NULL AND activity IS NOT NULL"
+            if dataset == "silver_observation_activity"
+            else ""
+        )
+        conflict_clause = (
+            f"ON CONFLICT ({conflict_keys}){conflict_predicate} "
+            f"DO UPDATE SET {assignments}"
+        )
+    else:
+        conflict_clause = (
+            "ON CONFLICT (source_topic, source_partition, source_offset) "
+            "DO NOTHING"
+        )
+
     return text(
         f"INSERT INTO {table_name} ({quoted_columns}) "
-        f"VALUES ({parameters}) "
-        "ON CONFLICT (source_topic, source_partition, source_offset) DO NOTHING"
+        f"VALUES ({parameters}) {conflict_clause}"
     )
 
 
