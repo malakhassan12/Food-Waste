@@ -102,8 +102,5 @@ This stops and removes the Compose containers while retaining named volumes such
 ## Team
 
 - Malak Hassan — Team Leader
-- Loay
-- Abeer
-- Athar
 - Yara
 
